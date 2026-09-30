@@ -179,6 +179,9 @@ body { padding-top: 72px; }
 }
 
 @media(max-width:860px) { .pdp-hero { grid-template-columns: 1fr; padding-top: 5rem; } .pdp-img-wrap { order: -1; } }
+/* ============ BUY ON AMAZON (secondary action below the buttons) ============ */
+.soh-amazon-btn{display:flex;width:max-content;max-width:100%;margin:-0.6rem 0 1.4rem;}
+.soh-amazon-btn[href=""]{display:none;}
 </style>
 </head>
 <body>
@@ -249,6 +252,8 @@ body { padding-top: 72px; }
       <button class="btn btn-primary btn-lg" type="button" onclick="sohCartClick(event,'curcumin','Curcumin Gummies',576,'../assets/images/curcumin.png')">🛒 Add to Cart</button>
       <button class="btn btn-outline btn-lg" type="button" onclick="sohBuyNowClick(event,'curcumin','Curcumin Gummies',576,'../assets/images/curcumin.png')">Buy Now →</button>
     </div>
+    <!-- Buy on Amazon: this product's Amazon.in listing URL goes inside href="". While href is empty the button stays hidden. -->
+    <a class="btn btn-outline btn-lg soh-amazon-btn" href="" target="_blank" rel="noopener noreferrer">🛒 Buy on Amazon →</a>
 
     <!-- Inline cart notice: sits in the empty space under the buttons -->
     <div class="soh-cart-notice-slot" id="soh-cart-notice-slot" aria-live="polite">
