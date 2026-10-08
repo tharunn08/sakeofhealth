@@ -38,7 +38,7 @@ test('B2B disabled: no portal, no API, customer site unaffected', async () => {
     for (const p of ['/b2b', '/b2b/login', '/b2b/register', '/admin/b2b/dashboard.html']) {
       // Unknown paths fall through to the storefront's existing catch-all (home page).
       const page = await s.get(p);
-      assert.doesNotMatch(String(page.data), /Business login|Register your business|b2b\.js|\/b2b\/assets/i, p + ' must not serve the business portal when B2B is off');
+      assert.doesNotMatch(String(page.data), /<title>(Business Login|Register your business)|\/b2b\/(auth|app)\.js/i, p + ' must not serve the business portal when B2B is off');
     }
     const health = await s.get('/api/health');
     assert.equal(health.status, 200);

@@ -4,6 +4,7 @@ const compression = require('compression');
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const path = require('path');
+const fs = require('fs');
 
 const trackRouter = require('./routes/track.js');
 const checkoutRouter = require('./routes/checkout.js');
@@ -168,8 +169,23 @@ app.use('/api', function (req, res) {
 });
 
 /* ── SPA fallback ── */
+/* Unknown paths still show the storefront home page (existing behaviour), but:
+   - a missing file such as /x/style.css or /img.png answers 404 instead of the
+     home page's HTML (browsers refused that HTML as a script/stylesheet);
+   - the home page is sent with <base href="/"> so its relative links, styles
+     and images still load when the address is something like /old/page. */
+let fallbackHtml = null;
 app.get('*', function (req, res) {
-  res.sendFile(path.join(FRONTEND, 'index.html'));
+  const ext = path.extname(req.path).toLowerCase();
+  if (ext && ext !== '.html' && ext !== '.htm') return res.status(404).type('text/plain').send('Not found');
+  try {
+    if (fallbackHtml === null || process.env.NODE_ENV !== 'production') {
+      fallbackHtml = fs.readFileSync(path.join(FRONTEND, 'index.html'), 'utf8').replace(/<head>/i, '<head>\n<base href="/"/>');
+    }
+    res.type('html').send(fallbackHtml);
+  } catch (e) {
+    res.sendFile(path.join(FRONTEND, 'index.html'));
+  }
 });
 
 /* ── Error handler ── */

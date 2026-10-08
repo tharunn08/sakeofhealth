@@ -937,6 +937,7 @@ body.banner-visible { padding-top: 108px; }
         <a href="privacy-policy.html">Privacy Policy</a>
         <a href="terms.html">Terms of Service</a>
         <a href="/account.html">My Account</a>
+        <a href="/b2b/login" id="footerBusinessLogin" style="display:none">Business Login (Retailers &amp; Distributors)</a>
       </div>
     </div>
   </div>
@@ -976,6 +977,7 @@ body.banner-visible { padding-top: 108px; }
 
 <!-- Scripts -->
 <script src="/config.js"></script>
+<script>if (window.SOH_CONFIG && window.SOH_CONFIG.b2bEnabled) { var bl = document.getElementById('footerBusinessLogin'); if (bl) bl.style.display = ''; }</script>
 <script src="assets/js/track.js?v=3"></script>
 <script src="assets/js/app.js?v=3"></script>
 <script>

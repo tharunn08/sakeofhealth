@@ -233,6 +233,17 @@ test('unknown API routes return JSON 404; unknown pages fall back to the storefr
   assert.match(page.data, /Sake of Health/);
 });
 
+test('unknown pages keep their styling; missing files are not answered with HTML', async () => {
+  const page = await s.get('/old/section/page');
+  assert.equal(page.status, 200);
+  assert.match(page.data, /<base href="\/"\/>/, 'relative styles and links resolve from the site root');
+  const css = await s.get('/old/assets/css/main.css');
+  assert.equal(css.status, 404);
+  assert.doesNotMatch(String(css.data), /<html/i);
+  const home = await s.get('/');
+  assert.doesNotMatch(home.data, /<base href=/, 'the real home page is served unchanged');
+});
+
 test('mark delivered completes the order', async () => {
   const u = await s.patch('/api/admin/orders/' + order.id + '/status', { status: 'delivered' }, bearer(adminToken));
   assert.equal(u.data.status, 'delivered');
