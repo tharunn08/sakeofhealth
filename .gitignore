@@ -1,0 +1,28 @@
+node_modules/
+.env
+data/*.json
+!data/.gitkeep
+*.log
+.DS_Store
+backups/
+
+# ── Secrets and private data: never commit ──
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+# Uploaded business documents / import files (B2B_PRIVATE_DIR) and data dumps
+private/
+sakeofhealth-private/
+sakeofhealth-data/
+uploads/
+*.sql
+*.sql.gz
+!src/db/migrations/*.sql
+# Local tooling
+coverage/
+.idea/
+.vscode/
+
+tmp/
