@@ -7,9 +7,9 @@ const router = Router();
 router.post('/', async function (req, res) {
   res.status(202).end();
 
-  const events = req.body.events || [];
-  const user = req.body.user || {};
-  if (!Array.isArray(events) || events.length === 0) return;
+  const events = Array.isArray(req.body.events) ? req.body.events.slice(0, 25) : [];
+  const user = (req.body.user && typeof req.body.user === 'object') ? req.body.user : {};
+  if (events.length === 0) return;
 
   setImmediate(async function () {
     await store.appendEvents(events);

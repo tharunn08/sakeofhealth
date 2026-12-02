@@ -12,7 +12,13 @@ const TOKEN_TTL_MS = Number(process.env.CUSTOMER_SESSION_DAYS || 30) * 24 * 3600
 function secret() {
   // Deliberately distinct from the admin secret so a leaked customer token
   // (or vice versa) can never be replayed against the other auth system.
-  return process.env.CUSTOMER_JWT_SECRET || process.env.ADMIN_JWT_SECRET || 'dev-insecure-secret-change-me' + '-customer';
+  if (process.env.CUSTOMER_JWT_SECRET) return process.env.CUSTOMER_JWT_SECRET;
+  // Derive a separate key from the admin secret instead of reusing it, so a
+  // shopper token can never verify as an admin token.
+  const base = process.env.ADMIN_JWT_SECRET || process.env.ADMIN_PASSWORD;
+  if (base) return createHmac('sha256', base).update('soh-customer-tokens-v1').digest('hex');
+  if (process.env.NODE_ENV === 'production') return null;
+  return 'dev-insecure-secret-change-me-customer';
 }
 
 function hashPassword(password) {
@@ -32,16 +38,19 @@ function verifyPassword(password, stored) {
 }
 
 function signToken(payload) {
+  const key = secret();
+  if (!key) throw new Error('CUSTOMER_JWT_SECRET is not set');
   const body = Object.assign({}, payload, { exp: Date.now() + TOKEN_TTL_MS });
   const encoded = Buffer.from(JSON.stringify(body)).toString('base64url');
-  const sig = createHmac('sha256', secret()).update(encoded).digest('base64url');
+  const sig = createHmac('sha256', key).update(encoded).digest('base64url');
   return encoded + '.' + sig;
 }
 
 function verifyToken(token) {
-  if (!token || !token.includes('.')) return null;
+  const key = secret();
+  if (!key || !token || typeof token !== 'string' || !token.includes('.')) return null;
   const parts = token.split('.');
-  const expected = createHmac('sha256', secret()).update(parts[0]).digest('base64url');
+  const expected = createHmac('sha256', key).update(parts[0]).digest('base64url');
   const a = Buffer.from(parts[1] || '');
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
@@ -102,7 +111,7 @@ function optionalCustomerAuth(req, res, next) {
   const auth = req.headers['authorization'] || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const payload = verifyToken(token);
-  req.customer = payload || null;
+  req.customer = (payload && payload.role === 'customer') ? payload : null;
   next();
 }
 
@@ -111,7 +120,7 @@ function requireCustomerAuth(req, res, next) {
   const auth = req.headers['authorization'] || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const payload = verifyToken(token);
-  if (!payload) return res.status(401).json({ error: 'Please log in to continue' });
+  if (!payload || payload.role !== 'customer') return res.status(401).json({ error: 'Please log in to continue' });
   req.customer = payload;
   next();
 }

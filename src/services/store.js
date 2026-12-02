@@ -5,6 +5,8 @@ const dlq = [];
 const store = {
   async appendEvents(batch) {
     events.push.apply(events, batch);
+    // In-memory only: keep the newest events so memory can't grow without limit.
+    if (events.length > 10000) events.splice(0, events.length - 10000);
   },
   async getEvents() {
     return events.slice();

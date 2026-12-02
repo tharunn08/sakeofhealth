@@ -35,8 +35,21 @@ router.get('/orders', requireCustomerAuth, function (req, res) {
   if (!account) return res.status(404).json({ error: 'Account not found' });
   const orders = db.orders
     .all()
-    .filter(function (o) { return o.customer && o.customer.email === account.email; })
-    .sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+    // Email addresses are not verified at signup, so only show orders placed
+    // after this account existed — otherwise anyone could register someone
+    // else's email and read their past orders, phone number and address.
+    .filter(function (o) {
+      return o.customer && o.customer.email === account.email &&
+        (!account.createdAt || new Date(o.createdAt) >= new Date(account.createdAt));
+    })
+    .sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); })
+    .map(function (o) {
+      // Internal fields (GPS capture, staff assignment, gateway IDs) stay private.
+      return Object.assign({}, o, {
+        location: undefined, assignedTo: undefined,
+        payment: o.payment ? { method: o.payment.method, status: o.payment.status } : undefined,
+      });
+    });
   res.json({ orders: orders });
 });
 

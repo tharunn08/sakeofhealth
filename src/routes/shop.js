@@ -6,7 +6,12 @@ const { Router } = require('express');
 const { db } = require('../services/db.js');
 const ordersService = require('../services/orders.js');
 const { validateCoupon, publicCoupons } = require('../services/coupons.js');
-const { verifySignature } = require('../services/payments.js');
+const { verifySignature, confirmRazorpayPayment, isMock } = require('../services/payments.js');
+const { priceCart } = require('../services/pricing.js');
+
+// Payment IDs currently being turned into orders — stops two simultaneous
+// requests from reusing the same payment before either is saved.
+const inFlightPayments = new Set();
 
 const router = Router();
 
@@ -95,55 +100,67 @@ router.post('/orders', async function (req, res, next) {
     const error = validateOrderInput(b);
     if (error) return res.status(400).json({ error: error });
 
-    // Re-price server-side — never trust client totals
-    const priced = [];
-    for (const item of b.items) {
-      const p = db.products.findById(item.id) || db.products.findOne({ slug: item.id });
-      priced.push({
-        id: p ? p.id : item.id,
-        name: p ? p.name : item.name,
-        price: p ? p.price : Number(item.price) || 0,
-        qty: Math.max(1, Number(item.qty) || 1),
-        image: p ? p.image : (item.image || ''),
-      });
-    }
-    const subtotal = priced.reduce((s, i) => s + i.price * i.qty, 0);
-
-    // Re-validate coupon server-side
-    let discount = 0, couponCode = null, freeShipping = false;
-    if (b.couponCode) {
-      const cv = validateCoupon(b.couponCode, subtotal, priced);
-      if (cv.valid) { discount = cv.discount; couponCode = cv.coupon.code; freeShipping = cv.freeShipping; }
-    }
-
-    const threshold = Number(process.env.FREE_SHIPPING_ABOVE || 499);
-    const shippingFee = Number(process.env.SHIPPING_FEE || 49);
-    const shipping = (freeShipping || subtotal - discount >= threshold) ? 0 : shippingFee;
+    // Re-price server-side — never trust client prices or totals
+    const quote = priceCart(b.items, b.couponCode || null);
+    if (!quote.ok) return res.status(400).json({ error: quote.error });
+    const priced = quote.priced;
+    const subtotal = quote.subtotal;
+    const discount = quote.discount;
+    const couponCode = quote.couponCode;
+    const shipping = quote.shipping;
 
     // Payment must be completed online before an order is created.
     // Cash on delivery is not accepted.
-    const payment = b.payment || {};
-    payment.method = 'online';
+    const src = (b.payment && typeof b.payment === 'object') ? b.payment : {};
+    const payment = {
+      method: 'online',
+      gateway: src.gateway ? String(src.gateway) : null,
+      paymentId: src.paymentId ? String(src.paymentId) : null,
+      gatewayOrderId: src.gatewayOrderId ? String(src.gatewayOrderId) : null,
+      signature: src.signature ? String(src.signature) : null,
+    };
 
-    const mockMode = String(process.env.PAYMENT_MOCK || 'true') === 'true';
-    if (mockMode) {
-      // Test mode: no real charge, but the order is still recorded as paid.
+    let lockKey = null;
+    if (isMock()) {
+      // Test mode (PAYMENT_MOCK=true only): no real charge, order recorded as paid.
       payment.status = 'paid';
       payment.gateway = payment.gateway || 'mock';
       payment.paymentId = payment.paymentId || ('mock_pay_' + Date.now());
     } else {
-      // Live mode: a verified gateway payment is required.
+      // Live mode: a verified gateway payment for the full amount is required.
       if (!payment.paymentId || !payment.gatewayOrderId) {
         return res.status(400).json({ error: 'Payment is required before placing the order.' });
       }
-      const valid = await verifySignature(payment.gateway || 'razorpay', {
+      payment.gateway = 'razorpay';
+      const valid = await verifySignature('razorpay', {
         orderId: payment.gatewayOrderId,
         paymentId: payment.paymentId,
         signature: payment.signature,
       });
       if (!valid) return res.status(400).json({ error: 'Payment verification failed' });
+
+      // One payment = one order.
+      lockKey = payment.paymentId;
+      const alreadyUsed = inFlightPayments.has(lockKey) || db.orders.all().some(o => o.payment &&
+        (o.payment.paymentId === payment.paymentId || o.payment.gatewayOrderId === payment.gatewayOrderId));
+      if (alreadyUsed) return res.status(409).json({ error: 'This payment has already been used for an order.' });
+      inFlightPayments.add(lockKey);
+
+      try {
+        const check = await confirmRazorpayPayment(payment.paymentId, payment.gatewayOrderId, quote.total);
+        if (!check.ok) {
+          inFlightPayments.delete(lockKey);
+          console.error('[ORDER] payment rejected ' + payment.paymentId + ': ' + check.reason);
+          return res.status(400).json({ error: 'Payment amount did not match your order. Please contact support with payment ID: ' + payment.paymentId });
+        }
+      } catch (e) {
+        inFlightPayments.delete(lockKey);
+        console.error('[ORDER] could not confirm payment ' + payment.paymentId + ' with Razorpay:', e && (e.message || (e.error && e.error.description)));
+        return res.status(502).json({ error: 'We could not confirm your payment right now. Please contact support with payment ID: ' + payment.paymentId });
+      }
       payment.status = 'paid';
     }
+    delete payment.signature;
 
     const order = await ordersService.createOrder({
       items: priced,
@@ -155,9 +172,9 @@ router.post('/orders', async function (req, res, next) {
       address: b.address,
       location: b.location,
       payment: payment,
-      notes: b.notes,
-      currency: b.currency || 'INR',
-    });
+      notes: typeof b.notes === 'string' ? b.notes.slice(0, 1000) : '',
+      currency: 'INR',
+    }).finally(function () { if (lockKey) inFlightPayments.delete(lockKey); });
 
     res.status(201).json({
       ok: true,
@@ -190,7 +207,7 @@ router.post('/reviews', function (req, res) {
 
   // Optional photo — a data URL. Cap the size so the JSON stays small.
   let photo = '';
-  if (b.photo && typeof b.photo === 'string' && b.photo.startsWith('data:image/')) {
+  if (b.photo && typeof b.photo === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(b.photo)) {
     if (b.photo.length > 2_800_000) { // ~2MB of base64
       return res.status(400).json({ error: 'Photo is too large. Please use an image under 2MB.' });
     }
@@ -209,8 +226,8 @@ router.post('/reviews', function (req, res) {
   }
 
   const review = db.reviews.insert({
-    productId: b.productId || null,
-    productName: b.productName || '',
+    productId: b.productId ? String(b.productId).slice(0, 64) : null,
+    productName: String(b.productName || '').slice(0, 120),
     name: String(b.name || 'Anonymous').slice(0, 60),
     email: b.email ? String(b.email).toLowerCase() : '',
     city: String(b.city || '').slice(0, 60),
@@ -230,7 +247,7 @@ router.get('/reviews', function (req, res) {
   const approved = db.reviews.all()
     .filter(r => r.status === 'approved')
     .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || new Date(b.createdAt) - new Date(a.createdAt))
-    .slice(0, Number(req.query.limit) || 12)
+    .slice(0, Math.min(50, Math.max(1, Number(req.query.limit) || 12)))
     .map(r => ({
       name: r.name,
       city: r.city || '',
