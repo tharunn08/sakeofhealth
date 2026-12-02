@@ -8,8 +8,16 @@ const { db } = require('../services/db.js');
 const TOKEN_TTL_MS = Number(process.env.ADMIN_SESSION_HOURS || 12) * 3600 * 1000;
 
 function secret() {
-  return process.env.ADMIN_JWT_SECRET || process.env.ADMIN_PASSWORD || 'dev-insecure-secret-change-me';
+  const s = process.env.ADMIN_JWT_SECRET || process.env.ADMIN_PASSWORD;
+  if (s) return s;
+  // Never sign/accept admin tokens with a publicly known key on the live site.
+  if (process.env.NODE_ENV === 'production') return null;
+  return 'dev-insecure-secret-change-me';
 }
+
+// Roles that may hold an admin-panel token. Anything else (e.g. a shopper
+// token signed with a shared secret) is refused.
+const NON_ADMIN_ROLES = ['customer'];
 
 /* ── Password hashing ── */
 function hashPassword(password) {
@@ -37,20 +45,24 @@ function safeEqual(a, b) {
 
 /* ── Tokens ── */
 function signToken(payload) {
-  const body = Object.assign({}, payload, { exp: Date.now() + TOKEN_TTL_MS });
+  const key = secret();
+  if (!key) throw new Error('ADMIN_JWT_SECRET is not set');
+  const body = Object.assign({}, payload, { typ: 'admin', exp: Date.now() + TOKEN_TTL_MS });
   const encoded = Buffer.from(JSON.stringify(body)).toString('base64url');
-  const sig = createHmac('sha256', secret()).update(encoded).digest('base64url');
+  const sig = createHmac('sha256', key).update(encoded).digest('base64url');
   return encoded + '.' + sig;
 }
 
 function verifyToken(token) {
-  if (!token || !token.includes('.')) return null;
+  const key = secret();
+  if (!key || !token || typeof token !== 'string' || !token.includes('.')) return null;
   const parts = token.split('.');
-  const expected = createHmac('sha256', secret()).update(parts[0]).digest('base64url');
+  const expected = createHmac('sha256', key).update(parts[0]).digest('base64url');
   if (!safeEqual(parts[1], expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString());
     if (!payload.exp || Date.now() > payload.exp) return null;
+    if (!payload.role || NON_ADMIN_ROLES.indexOf(payload.role) !== -1) return null;
     return payload;
   } catch { return null; }
 }
@@ -64,17 +76,6 @@ function login(email, password) {
   const rootEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const rootPass = process.env.ADMIN_PASSWORD || '';
 
-  // TEMPORARY DEBUG — remove this block once login is confirmed working.
-  // Never logs the actual password/email values, only lengths and a match flag.
-  console.log('[login-debug]', {
-    envEmailSet: !!rootEmail,
-    envPasswordSet: !!rootPass,
-    envEmailLength: rootEmail.length,
-    envPasswordLength: rootPass.length,
-    submittedEmailLength: email.length,
-    submittedPasswordLength: password.length,
-    emailsMatch: email === rootEmail,
-  });
 
   if (rootEmail && rootPass && email === rootEmail) {
     if (!safeEqual(password, rootPass)) return { ok: false, error: 'Invalid credentials' };

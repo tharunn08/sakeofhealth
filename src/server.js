@@ -79,14 +79,8 @@ const authLimit     = rateLimit({
 
 /* ── Health check ── */
 app.get('/health', function (req, res) {
-  res.json({
-    ok: true,
-    env: isProd ? 'production' : 'development',
-    orders: db.orders.count(),
-    products: db.products.count(),
-    paymentMock: process.env.PAYMENT_MOCK === 'true',
-    ts: Date.now(),
-  });
+  // Public endpoint: no business figures (order/product counts) in the reply.
+  res.json({ ok: true, ts: Date.now() });
 });
 
 /* ── Health check for deployments / uptime monitors (no secrets, no counts) ── */

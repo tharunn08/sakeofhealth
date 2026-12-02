@@ -762,7 +762,11 @@ async function initiatePayment() {
     const res = await fetch('/api/checkout/order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ amount: total, currency: 'INR', receipt: 'soh_' + Date.now() }),
+      body: JSON.stringify({
+        amount: total, currency: 'INR', receipt: 'soh_' + Date.now(),
+        items: sohCart.get().map(i => ({ id: i.id, qty: i.qty })),
+        couponCode: state.couponCode || null,
+      }),
     });
     const gwOrder = await res.json();
     if (!res.ok) throw new Error(gwOrder.error || 'Could not start payment');
@@ -781,7 +785,7 @@ async function initiatePayment() {
     /* Live Razorpay */
     const rzp = new Razorpay({
       key: gwOrder.key,
-      amount: total * 100,
+      amount: Number(gwOrder.amount) || Math.round(total * 100),
       currency: 'INR',
       name: 'Sake of Health',
       description: sohCart.get().map(i => i.name).join(', ').slice(0, 100),
