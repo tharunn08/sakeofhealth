@@ -148,8 +148,13 @@ app.use(express.static(FRONTEND, {
   index: 'index.html',
   setHeaders: function (res, filePath) {
     if (filePath.endsWith('.html')) {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      // Always revalidated (fresh after every deploy) but allows 304s and the back/forward cache.
+      res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+    // Admin panel scripts/styles are not versioned — always revalidate so staff get updates.
+    if (/[\\/]admin[\\/][^\\/]+\.(js|css)$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache');
     }
     if (/\.(png|jpg|jpeg|webp|svg)$/.test(filePath)) {
       res.setHeader('Cache-Control', isProd ? 'public, max-age=2592000' : 'no-cache');

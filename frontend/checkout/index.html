@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex"/>
 <link href="https://api.fontshare.com/v2/css?f[]=recoleta@400,700&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="../assets/css/main.css?v=10"/>
+<link rel="stylesheet" href="../assets/css/main.css?v=11"/>
 <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
@@ -833,10 +833,35 @@ async function initiatePayment() {
 }
 
 /* ── Init ── */
+/* Cart prices come from whichever page the item was added on; the server
+   charges the store's current price. Refresh them so the checkout shows
+   exactly what will be charged. */
+async function syncCartPrices() {
+  try {
+    const res = await fetch('/api/shop/products', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const byKey = {};
+    (data.products || []).forEach(p => { byKey[p.id] = p; byKey[p.slug] = p; });
+    const cart = sohCart.get();
+    let changed = false;
+    cart.forEach(item => {
+      const p = byKey[item.id];
+      if (p && typeof p.price === 'number' && p.price !== item.price) { item.price = p.price; changed = true; }
+    });
+    if (changed) {
+      sohCart.save(cart);
+      renderCart();
+      if (state.couponCode && typeof applyCoupon === 'function') applyCoupon();
+    }
+  } catch (e) { /* keep the cart as is */ }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   renderCart();
   updateDelivery();
   loadOffers();
+  syncCartPrices();
 
   /* Location picker — fills area/city/pincode; the customer completes door number etc. */
   if (window.LocationPicker) {

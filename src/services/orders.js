@@ -21,8 +21,17 @@ function generateOrderId() {
   const d = new Date();
   const datePart = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
   const prefix = process.env.ORDER_PREFIX || 'SOH';
-  const todayCount = db.orders.all().filter(o => (o.orderId || '').indexOf(prefix + '-' + datePart) === 0).length;
-  return prefix + '-' + datePart + '-' + String(todayCount + 1).padStart(4, '0');
+  const stem = prefix + '-' + datePart + '-';
+  // Highest number used today + 1 (a count would repeat an ID after an order is deleted).
+  let max = 0;
+  for (const o of db.orders.all()) {
+    const id = String(o.orderId || '');
+    if (id.indexOf(stem) === 0) {
+      const n = parseInt(id.slice(stem.length), 10);
+      if (n > max) max = n;
+    }
+  }
+  return stem + String(max + 1).padStart(4, '0');
 }
 
 function sanitisePhone(p) {
